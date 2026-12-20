@@ -29,18 +29,45 @@ export class PointerDevice implements InputDevice {
   private wheelX = 0;
   private wheelY = 0;
 
+  private capturedId: number | null = null;
+
+  private releaseCapture(): void {
+    const id = this.capturedId;
+    this.capturedId = null;
+    if (id === null || !(this.target instanceof Element)) return;
+    if (this.target.hasPointerCapture(id)) this.target.releasePointerCapture(id);
+  }
+
+  private readonly onCaptureLost = (event: Event): void => {
+    if ((event as PointerEvent).pointerId === this.capturedId) this.reset();
+  };
+
   private readonly onPointerDown = (event: Event): void => {
     const e = event as PointerEvent;
+    if (e.isPrimary === false) return;
+    this.onPointerMove(e);
     this.handlePointerDown(e.button);
+    if (this.target instanceof Element && typeof this.target.setPointerCapture === 'function') {
+      try {
+        this.target.setPointerCapture(e.pointerId);
+        this.capturedId = e.pointerId;
+      } catch {
+        // Synthetic or no longer active pointer. Window release remains available.
+      }
+    }
   };
 
   private readonly onPointerUp = (event: Event): void => {
     const e = event as PointerEvent;
+    if (e.isPrimary === false || !this.held.has(e.button)) return;
+    this.onPointerMove(e);
     this.handlePointerUp(e.button);
+    if (!this.held.size) this.releaseCapture();
   };
 
   private readonly onPointerMove = (event: Event): void => {
     const e = event as PointerEvent;
+    if (e.isPrimary === false) return;
     const coords = resolveCoordinates(e, this.target);
     this.handlePointerMove(coords.x, coords.y);
   };
@@ -173,6 +200,7 @@ export class PointerDevice implements InputDevice {
       accumulateRelease(acc);
     }
     this.held.clear();
+    this.releaseCapture();
   }
 
   attach(): void {
@@ -182,6 +210,8 @@ export class PointerDevice implements InputDevice {
     this.attached = true;
     this.target.addEventListener('pointerdown', this.onPointerDown);
     this.target.addEventListener('pointerup', this.onPointerUp);
+    this.target.addEventListener('lostpointercapture', this.onCaptureLost);
+    if (this.target !== window) window.addEventListener('pointerup', this.onPointerUp);
     this.target.addEventListener('pointermove', this.onPointerMove);
     this.target.addEventListener('wheel', this.onWheel, { passive: true });
     this.target.addEventListener('pointercancel', this.onPointerCancel);
@@ -195,8 +225,11 @@ export class PointerDevice implements InputDevice {
       return;
     }
     this.attached = false;
+    this.reset();
     this.target.removeEventListener('pointerdown', this.onPointerDown);
     this.target.removeEventListener('pointerup', this.onPointerUp);
+    this.target.removeEventListener('lostpointercapture', this.onCaptureLost);
+    if (this.target !== window) window.removeEventListener('pointerup', this.onPointerUp);
     this.target.removeEventListener('pointermove', this.onPointerMove);
     this.target.removeEventListener('wheel', this.onWheel);
     this.target.removeEventListener('pointercancel', this.onPointerCancel);
